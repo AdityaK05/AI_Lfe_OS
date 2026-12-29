@@ -20,7 +20,9 @@ export default function DocumentListWidget() {
             {data.documents.map((document) => (
               <li key={document.doc_id} className="py-2">
                 <p className="text-sm">{document.title}</p>
-                <p className="text-xs text-muted">{document.chunks} chunks</p>
+                <p className="text-xs text-muted">
+                  {document.chunks} {document.chunks === 1 ? "chunk" : "chunks"}
+                </p>
               </li>
             ))}
           </ul>

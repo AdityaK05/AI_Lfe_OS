@@ -38,6 +38,10 @@ export function describeError(error: ApiError, mode: "clerk" | "local"): ErrorDe
       };
     case "integration_failed":
       return failed("The connected service didn't respond correctly. Try again shortly.");
+    case "storage_unavailable":
+      return failed(
+        "Documents and Memory are unavailable: the server couldn't load its search model or storage. Check the server log, then retry.",
+      );
     case "stream_truncated":
       return failed("The response was cut off before it finished. Retry to generate it again.");
     case "stream_error":

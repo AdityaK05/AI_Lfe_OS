@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import ActionCard, { ActionStatus, actionTitle, formatValue, UNKNOWN_OUTCOME } from "@/components/ActionCard";
 import CalendarWidget from "@/components/CalendarWidget";
 import DocumentListWidget from "@/components/DocumentListWidget";
 import WeeklyActivity from "@/components/WeeklyActivity";
-import { ErrorNotice, LastUpdated, Page, PageHeader, ResourceView, Section } from "@/components/ui";
+import { ErrorNotice, LastUpdated, Page, PageHeader, ResourceView, Section, SkeletonRows } from "@/components/ui";
 import type { AgentAction, TaskStatus } from "@/lib/api";
 import { formatDateTime, formatDay, parseTimestamp } from "@/lib/format";
 import { useApi, useResource, useSubmit } from "@/lib/hooks";
@@ -18,7 +18,7 @@ const TASK_STATUS: Record<TaskStatus, { label: string; tone: string }> = {
 };
 const MAX_MEMORY_CHARS = 10000;
 
-function Actions() {
+function Actions({ children }: { children: ReactNode }) {
   const pending = useResource("actions:pending", (api) => api.actions("pending", 20), 15000);
   const recent = useResource("actions:all", (api) => api.actions("all", 10), 15000);
   const [decided, setDecided] = useState<AgentAction | null>(null);
@@ -48,6 +48,7 @@ function Actions() {
         </p>
         <ResourceView
           resource={pending}
+          skeleton={<SkeletonRows rows={1} height="h-18" />}
           isEmpty={(data) => data.items.length === 0}
           empty="Nothing is waiting for your approval."
         >
@@ -56,6 +57,8 @@ function Actions() {
           }
         </ResourceView>
       </Section>
+
+      {children}
 
       <Section title="Agent activity" aside={<LastUpdated at={recent.updatedAt} />}>
         <ResourceView
@@ -104,23 +107,26 @@ function Tasks() {
 
   return (
     <Section title="Open tasks" aside={<LastUpdated at={tasks.updatedAt} />}>
-      <ResourceView resource={tasks} isEmpty={(items) => items.length === 0} empty="No open tasks.">
-        {(items) => (
-          <ul className="rows border-y border-subtle">
-            {items.map((task) => (
-              <li key={task.id} className="flex items-start justify-between gap-2 py-2">
-                <div className="min-w-0">
-                  <p className="text-sm">{task.title}</p>
-                  {task.due_date && <p className="text-xs text-muted">Due {formatDay(task.due_date)}</p>}
-                </div>
-                <span className={`chip ${TASK_STATUS[task.status]?.tone ?? "text-muted"}`}>
-                  {TASK_STATUS[task.status]?.label ?? task.status}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </ResourceView>
+      {/* Reserves room for six rows so later sections don't move when data arrives. */}
+      <div className="min-h-64">
+        <ResourceView resource={tasks} isEmpty={(items) => items.length === 0} empty="No open tasks.">
+          {(items) => (
+            <ul className="rows border-y border-subtle">
+              {items.map((task) => (
+                <li key={task.id} className="flex items-start justify-between gap-2 py-2">
+                  <div className="min-w-0">
+                    <p className="text-sm">{task.title}</p>
+                    {task.due_date && <p className="text-xs text-muted">Due {formatDay(task.due_date)}</p>}
+                  </div>
+                  <span className={`chip ${TASK_STATUS[task.status]?.tone ?? "text-muted"}`}>
+                    {TASK_STATUS[task.status]?.label ?? task.status}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </ResourceView>
+      </div>
       <Link href="/tasks" className="btn btn-ghost self-start">
         Open Tasks
       </Link>
@@ -250,9 +256,10 @@ export default function DashboardView() {
       <PageHeader title="Dashboard" description="Approvals, schedule, tasks and documents." />
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-8">
-          <Actions />
-          <Tasks />
-          <Activity />
+          <Actions>
+            <Tasks />
+            <Activity />
+          </Actions>
         </div>
         <div className="flex min-w-0 flex-col gap-8">
           <CalendarWidget />

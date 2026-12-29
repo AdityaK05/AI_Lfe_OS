@@ -79,7 +79,7 @@ export default function DocumentUpload({ onUploadComplete }: { onUploadComplete?
       )}
       {result && (
         <p role="status" className="text-sm text-success">
-          Added {result.title} ({result.chunks_added} chunks).
+          Added {result.title} ({result.chunks_added} {result.chunks_added === 1 ? "chunk" : "chunks"}).
         </p>
       )}
       {invalid && (

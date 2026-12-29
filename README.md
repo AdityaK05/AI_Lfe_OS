@@ -124,7 +124,11 @@ python -m uvicorn app.main:app --reload
 The gateway will lock onto localhost:8000.
 
 ### 4. ENVIRONMENT CONFIGURATION
-You must forge the secure keys. Rename `.env.example` to `.env.local` in the `frontend/` directory and `.env` in the `backend/` directory. Inject your Clerk authentication keys, Google API credentials, and LLM provider tokens to bring the system online.
+You must forge the secure keys. Copy `.env.example` to `.env.local` in the `frontend/` directory and to `.env` in the `backend/` directory. Inject your Clerk authentication keys, Google API credentials, and LLM provider tokens to bring the system online.
+
+- **Authentication is required by default.** Without `CLERK_PEM_PUBLIC_KEY` the backend answers `503`. To run locally without Clerk, set `AUTH_DEV_MODE=true` and never do so on a reachable server.
+- **Gmail, Calendar and Notion** use one server-wide account and are available only to `INTEGRATIONS_OWNER_ID`.
+- **Documents and Memory** download the embedding model from `huggingface.co` on first use. On a network that blocks it, set `EMBEDDING_MODEL` to a local model folder.
 
 ---
 
