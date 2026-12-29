@@ -149,8 +149,11 @@ graph LR
     B --> P[Package]
     P --> V[Verify Package]
     P --> E[End-to-End Tests]
-    V --> N[Notify on Failure]
-    E --> N
+    P --> C[Container Image]
+    V --> R[Publish Release and Package]
+    E --> R
+    C --> R
+    R --> N[Notify on Failure]
 ```
 
 | Job | What it does |
@@ -159,9 +162,11 @@ graph LR
 | Package | Bundles the backend source and Linux frontend build with a manifest and SHA-256 checksums. |
 | Verify Package | Checks the checksums, boots the packaged backend and confirms it refuses requests when authentication is not configured. |
 | End-to-End Tests | Runs the browser flows, layout and accessibility checks in [`e2e/`](e2e/) against the package. A stub stands in for the language model. |
+| Container Image | Builds the backend image from the package and tests it: health, fail-closed authentication, and storing data as an unprivileged user. |
+| Publish Release and Package | Runs only for `v*` tags, after every test passes. Pushes the tested image to GitHub Container Registry and creates the GitHub release. |
 | Notify on Failure | Runs only when a job fails. Posts to Teams if the `TEAMS_WEBHOOK_URL` secret is set. |
 
-**Triggers:** pushes to `main` and `ci/**`, pull requests to `main`, nightly at 02:00 IST, and manual runs with an optional branch, tag or commit.
+**Triggers:** pushes to `main` and `ci/**`, `v*` tags, pull requests to `main`, nightly at 02:00 IST, and manual runs with an optional branch, tag or commit.
 
 **Artifacts:** `nova-release-<build id>` is kept for 30 days. The packaged frontend is built without Clerk keys and points at `http://localhost:8000`, so your hosting must build it with production values. The workflow does not deploy anything.
 
@@ -174,6 +179,21 @@ npm ci
 npm run stub   # in its own terminal
 npm test       # needs Google Chrome
 ```
+
+---
+
+## RELEASES AND PACKAGES
+
+Pushing a version tag from `main` publishes a release:
+```bash
+git tag -a v0.3.0 -m "Nova v0.3.0"
+git push origin v0.3.0
+```
+Each [release](https://github.com/AdityaK05/AI_Lfe_OS/releases) carries the app bundle and its SHA-256 checksum. The backend is also published as a container image (Linux x86-64):
+```bash
+docker run -p 8000:8000 --env-file backend/.env -v nova-data:/app/data ghcr.io/adityak05/nova-backend:latest
+```
+The image needs `CLERK_PEM_PUBLIC_KEY` to serve protected routes, and downloads the embedding model into the data volume on first use. Keep `OLLAMA_BASE_URL` reachable from inside the container if you use local models.
 
 ---
 

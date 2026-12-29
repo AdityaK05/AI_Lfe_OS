@@ -4,6 +4,7 @@ run-name: "Nova Production CI #${{ github.run_number }} (${{ github.event_name }
 on:
   push:
     branches: [main, "ci/**"]
+    tags: ["v*"]
   pull_request:
     branches: [main]
   schedule:
@@ -70,7 +71,7 @@ jobs:
         run: |
           mkdir -p dist
           git archive --format=tar.gz -o dist/nova-backend.tar.gz HEAD \
-            backend/app backend/requirements.txt backend/.env.example README.md
+            backend/app backend/requirements.txt backend/.env.example backend/Dockerfile backend/.dockerignore README.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nova-backend-source
@@ -306,6 +307,103 @@ jobs:
           path: e2e/results/
           retention-days: 14
 
+  container:
+    name: Container Image
+    needs: [build-id, resolve-branch, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nova-release-${{ needs.build-id.outputs.build-id }}
+          path: download
+      - name: Build the backend image from the release package
+        env:
+          SHA: ${{ needs.resolve-branch.outputs.sha }}
+        run: |
+          mkdir release
+          tar -xzf download/nova-release.tar.gz -C release
+          docker build \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$SHA" \
+            --label "org.opencontainers.image.description=Nova FastAPI backend" \
+            --tag nova-backend:ci release/backend
+      - name: Smoke-test the image with production defaults
+        run: |
+          docker run --detach --name prod --publish 127.0.0.1:8000:8000 nova-backend:ci
+          curl --silent --show-error --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/health
+          echo
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8000/api/tasks)" = "503"
+          docker rm --force prod
+      - name: Check the unprivileged user can load the embedding model and store data
+        run: |
+          docker run --detach --name dev --publish 127.0.0.1:8000:8000 --env AUTH_DEV_MODE=true nova-backend:ci
+          curl --silent --show-error --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/health
+          echo
+          curl --silent --show-error --fail-with-body --max-time 300 -H 'Content-Type: application/json' \
+            --data '{"text":"container smoke test"}' http://127.0.0.1:8000/memory/store
+          echo
+          test "$(docker exec dev id -u)" = "10001"
+      - name: Show container logs
+        if: failure()
+        run: docker logs dev || docker logs prod
+      - name: Export the tested image
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: docker save nova-backend:ci | gzip > nova-backend-image.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: nova-backend-image
+          path: nova-backend-image.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish Release and Package
+    needs: [build-id, package, verify-package, e2e, container]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nova-release-${{ needs.build-id.outputs.build-id }}
+          path: download
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nova-backend-image
+          path: image
+      - name: Push the backend image to GitHub Container Registry
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nova-backend"
+          version="${GITHUB_REF_NAME#v}"
+          gunzip --stdout image/nova-backend-image.tar.gz | docker load
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for tag in "$version" latest; do
+            docker tag nova-backend:ci "$image:$tag"
+            docker push "$image:$tag"
+          done
+          echo "IMAGE=$image:$version" >> "$GITHUB_ENV"
+      - name: Create the GitHub release
+        run: |
+          asset="nova-$GITHUB_REF_NAME.tar.gz"
+          cp download/nova-release.tar.gz "$asset"
+          sha256sum "$asset" > "$asset.sha256"
+          {
+            echo "Backend image: \`$IMAGE\`"
+            echo
+            echo "\`$asset\` holds the backend source, the Linux frontend build, a manifest and checksums."
+            echo "The bundled frontend is built without Clerk keys and points at http://localhost:8000."
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" "$asset" "$asset.sha256" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Nova $GITHUB_REF_NAME" --notes-file notes.md
+
   notify:
     name: Notify on Failure
     needs:
@@ -320,6 +418,8 @@ jobs:
       - package
       - verify-package
       - e2e
+      - container
+      - publish
     if: failure()
     runs-on: ubuntu-latest
     timeout-minutes: 5
