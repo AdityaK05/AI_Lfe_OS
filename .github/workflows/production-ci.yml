@@ -422,6 +422,8 @@ jobs:
       - publish
     # A job that never gets a runner ends as cancelled, which failure() does not catch.
     if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - env:
           WEBHOOK: ${{ secrets.TEAMS_WEBHOOK_URL }}
