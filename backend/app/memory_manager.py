@@ -1,8 +1,10 @@
 import hashlib
 import logging
 import re
+import threading
 import time
 import uuid
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Any
 
@@ -17,8 +19,22 @@ _VALID_NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._-]*[a-zA-Z0-9]')
 _LEGACY_ID_LENGTH = 40
 
 
-@lru_cache(maxsize=1)
-def get_embeddings() -> HuggingFaceEmbeddings:
+class _Singleton[T]:
+    """`lru_cache` alone lets concurrent first calls run the factory twice, which breaks Chroma."""
+
+    def __init__(self, factory: Callable[[], T]):
+        self._cached = lru_cache(maxsize=1)(factory)
+        self._lock = threading.Lock()
+
+    def __call__(self) -> T:
+        with self._lock:
+            return self._cached()
+
+    def cache_clear(self) -> None:
+        self._cached.cache_clear()
+
+
+def _load_embeddings() -> HuggingFaceEmbeddings:
     settings = get_settings()
     logger.info('Loading embedding model: %s', settings.embedding_model)
     return HuggingFaceEmbeddings(
@@ -28,13 +44,16 @@ def get_embeddings() -> HuggingFaceEmbeddings:
     )
 
 
-@lru_cache(maxsize=1)
-def get_chroma_client() -> Any:
+def _create_chroma_client() -> Any:
     settings = get_settings()
     logger.info('Initializing ChromaDB at: %s', settings.chroma_persist_dir)
     return chromadb.PersistentClient(
         path=settings.chroma_persist_dir, settings=ChromaSettings(anonymized_telemetry=False)
     )
+
+
+get_embeddings = _Singleton(_load_embeddings)
+get_chroma_client = _Singleton(_create_chroma_client)
 
 
 def _collection_name(user_id: str, namespace: str = 'memory') -> str:
