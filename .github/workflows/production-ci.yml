@@ -1,0 +1,339 @@
+name: Nova Production CI
+run-name: "Nova Production CI #${{ github.run_number }} (${{ github.event_name }})"
+
+on:
+  push:
+    branches: [main, "ci/**"]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "30 20 * * *" # 02:00 IST
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build (defaults to the selected branch)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-id:
+    name: Generate Build ID
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build-id: ${{ steps.id.outputs.build-id }}
+    steps:
+      - id: id
+        run: echo "build-id=$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  resolve-branch:
+    name: Resolve Source Branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      branch: ${{ steps.resolve.outputs.branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - id: resolve
+        env:
+          BRANCH: ${{ inputs.ref || github.head_ref || github.ref_name }}
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "branch=$(printf '%s' "$BRANCH" | tr -d '\r\n')" >> "$GITHUB_OUTPUT"
+
+  prepare:
+    name: Prepare Artifacts
+    needs: resolve-branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-branch.outputs.sha }}
+          persist-credentials: false
+      - name: Archive the backend source
+        run: |
+          mkdir -p dist
+          git archive --format=tar.gz -o dist/nova-backend.tar.gz HEAD \
+            backend/app backend/requirements.txt backend/.env.example README.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nova-backend-source
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  commits:
+    name: Show Code Commits
+    needs: resolve-branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-branch.outputs.sha }}
+          fetch-depth: 20
+          persist-credentials: false
+      - name: List recent commits
+        run: |
+          {
+            echo "## Recent commits"
+            echo '```'
+            git log -n 15 --date=short --pretty='%h  %ad  %an  %s'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  run-summary:
+    name: Build Run Summary
+    needs: [build-id, resolve-branch]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          BUILD_ID: ${{ needs.build-id.outputs.build-id }}
+          BRANCH: ${{ needs.resolve-branch.outputs.branch }}
+          SHA: ${{ needs.resolve-branch.outputs.sha }}
+        run: |
+          {
+            echo "## Build run"
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Build ID | $BUILD_ID |"
+            echo "| Branch | \`$BRANCH\` |"
+            echo "| Commit | \`$SHA\` |"
+            echo "| Trigger | $GITHUB_EVENT_NAME |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-windows:
+    name: Windows Build
+    needs: [build-id, resolve-branch, prepare]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-branch.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/build-app
+        with:
+          build-id: ${{ needs.build-id.outputs.build-id }}
+
+  build-linux:
+    name: Linux Build
+    needs: [build-id, resolve-branch, prepare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-branch.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/build-app
+        with:
+          build-id: ${{ needs.build-id.outputs.build-id }}
+      - name: Audit frontend dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high
+      - name: Audit backend dependencies
+        # Ignored IDs have no fixed release; the Chroma ones concern its server mode, which is not used here.
+        run: |
+          python -m pip_audit --local --progress-spinner off \
+            --ignore-vuln PYSEC-2026-311 --ignore-vuln PYSEC-2026-3813 \
+            --ignore-vuln PYSEC-2026-3814 --ignore-vuln PYSEC-2026-3815 \
+            --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
+
+  build-macos:
+    name: macOS Build
+    needs: [build-id, resolve-branch, prepare]
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-branch.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/build-app
+        with:
+          build-id: ${{ needs.build-id.outputs.build-id }}
+
+  package:
+    name: Package
+    needs: [build-id, resolve-branch, build-windows, build-linux, build-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nova-backend-source
+          path: input
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nova-frontend-Linux
+          path: input
+      - name: Assemble the release package
+        env:
+          BUILD_ID: ${{ needs.build-id.outputs.build-id }}
+          SHA: ${{ needs.resolve-branch.outputs.sha }}
+        run: |
+          mkdir -p release/frontend out
+          tar -xzf input/nova-backend.tar.gz -C release
+          tar -xzf input/nova-frontend-Linux.tar.gz -C release/frontend
+          printf 'build_id=%s\ncommit=%s\n' "$BUILD_ID" "$SHA" > release/MANIFEST
+          (cd release && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          tar -czf out/nova-release.tar.gz -C release .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nova-release-${{ needs.build-id.outputs.build-id }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+  verify-package:
+    name: Verify Package
+    needs: [build-id, resolve-branch, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-branch.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nova-release-${{ needs.build-id.outputs.build-id }}
+          path: download
+      - name: Verify checksums
+        run: |
+          mkdir release
+          tar -xzf download/nova-release.tar.gz -C release
+          (cd release && sha256sum --check --quiet SHA256SUMS)
+          cat release/MANIFEST
+      - uses: ./.github/actions/setup-backend
+        with:
+          requirements: release/backend/requirements.txt
+      - name: Smoke-test the packaged backend with production defaults
+        working-directory: release/backend
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > "$RUNNER_TEMP/backend.log" 2>&1 &
+          curl --silent --show-error --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/health
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8000/api/tasks)
+          echo
+          echo "Unconfigured authentication returned HTTP $status"
+          test "$status" = "503"
+      - name: Show backend log
+        if: failure()
+        run: cat "$RUNNER_TEMP/backend.log"
+
+  e2e:
+    name: End-to-End Tests
+    needs: [build-id, resolve-branch, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-branch.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nova-release-${{ needs.build-id.outputs.build-id }}
+          path: download
+      - name: Unpack the release package
+        run: |
+          mkdir release
+          tar -xzf download/nova-release.tar.gz -C release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            e2e/package-lock.json
+      - uses: ./.github/actions/setup-backend
+        with:
+          requirements: release/backend/requirements.txt
+      - name: Cache the embedding model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/huggingface
+          key: huggingface-all-MiniLM-L6-v2
+      - name: Install frontend and test dependencies
+        run: |
+          npm ci --no-audit --no-fund --prefix release/frontend
+          npm ci --no-audit --no-fund --prefix e2e
+      - name: Start the services
+        env:
+          AUTH_DEV_MODE: "true"
+          OLLAMA_BASE_URL: http://127.0.0.1:11500
+          DATABASE_URL: sqlite:////tmp/nova-e2e.db
+          CHROMA_PERSIST_DIR: /tmp/nova-e2e-chroma
+          RATE_LIMIT_DEFAULT: "1000"
+          ANONYMIZED_TELEMETRY: "False"
+        run: |
+          mkdir -p e2e/results
+          nohup node e2e/stub-ollama.mjs > e2e/results/stub.log 2>&1 &
+          (cd release/backend && nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > "$GITHUB_WORKSPACE/e2e/results/backend.log" 2>&1 &)
+          (cd release/frontend && nohup npm run start -- -H 127.0.0.1 -p 3000 > "$GITHUB_WORKSPACE/e2e/results/frontend.log" 2>&1 &)
+          curl --silent --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/health
+          curl --silent --fail --retry 60 --retry-delay 2 --retry-all-errors --output /dev/null http://127.0.0.1:3000/tasks
+      - name: Run the browser tests
+        run: node e2e/e2e.mjs
+      - name: Show service logs
+        if: failure()
+        run: tail -n 100 e2e/results/*.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-results
+          path: e2e/results/
+          retention-days: 14
+
+  notify:
+    name: Notify on Failure
+    needs:
+      - build-id
+      - resolve-branch
+      - prepare
+      - commits
+      - run-summary
+      - build-windows
+      - build-linux
+      - build-macos
+      - package
+      - verify-package
+      - e2e
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          WEBHOOK: ${{ secrets.TEAMS_WEBHOOK_URL }}
+          RESULTS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          failed=$(jq -r '[to_entries[] | select(.value.result == "failure") | .key] | join(", ")' <<< "$RESULTS")
+          echo "::error::Failed jobs: $failed"
+          if [ -z "$WEBHOOK" ]; then
+            echo "TEAMS_WEBHOOK_URL is not set, so no Teams message was sent." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          jq -n --arg text "Nova CI failed: $failed. $RUN_URL" '{text: $text}' |
+            curl --silent --show-error --fail -H 'Content-Type: application/json' --data @- "$WEBHOOK"

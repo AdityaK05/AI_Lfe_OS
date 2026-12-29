@@ -1,0 +1,74 @@
+name: Build and test app
+description: Lint, type-check, build and test the frontend and backend on the current runner.
+
+inputs:
+  build-id:
+    description: Identifier recorded with the build output.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "24"
+        cache: npm
+        cache-dependency-path: frontend/package-lock.json
+
+    - name: Install frontend dependencies
+      shell: bash
+      working-directory: frontend
+      run: npm ci --no-audit --no-fund
+
+    - name: Lint frontend
+      shell: bash
+      working-directory: frontend
+      run: npm run lint
+
+    - name: Build frontend
+      shell: bash
+      working-directory: frontend
+      env:
+        NEXT_TELEMETRY_DISABLED: "1"
+      run: npm run build
+
+    - name: Type-check frontend
+      shell: bash
+      working-directory: frontend
+      run: npx --no-install tsc --noEmit
+
+    - uses: ./.github/actions/setup-backend
+      with:
+        requirements: backend/requirements-dev.txt
+
+    - name: Lint backend
+      shell: bash
+      working-directory: backend
+      run: python -m ruff check .
+
+    - name: Type-check backend
+      shell: bash
+      working-directory: backend
+      run: python -m mypy
+
+    - name: Test backend
+      shell: bash
+      working-directory: backend
+      run: python -m pytest -q
+
+    - name: Archive frontend build
+      shell: bash
+      env:
+        BUILD_ID: ${{ inputs.build-id }}
+      run: |
+        mkdir -p dist
+        echo "$BUILD_ID" > frontend/BUILD_ID.txt
+        tar --exclude=.next/cache -czf "dist/nova-frontend-$RUNNER_OS.tar.gz" \
+          -C frontend .next package.json package-lock.json next.config.ts BUILD_ID.txt
+
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: nova-frontend-${{ runner.os }}
+        path: dist/
+        if-no-files-found: error
+        retention-days: 7

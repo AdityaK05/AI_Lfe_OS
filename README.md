@@ -4,6 +4,10 @@
   <em>FORGET EVERYTHING YOU KNOW ABOUT CHATBOTS. WELCOME TO THE FUTURE OF DIGITAL AUTONOMY.</em>
 </p>
 
+<p align="center">
+  <a href="https://github.com/AdityaK05/AI_Lfe_OS/actions/workflows/production-ci.yml"><img alt="Nova Production CI" src="https://github.com/AdityaK05/AI_Lfe_OS/actions/workflows/production-ci.yml/badge.svg?branch=main"></a>
+</p>
+
 ---
 
 ## THE PARADIGM SHIFT
@@ -11,13 +15,13 @@
 NOVA is not a toy. NOVA is not a simple wrapper around an LLM. 
 NOVA is a monolithic, highly-reactive, autonomous agentic ecosystem built to act as the central nervous system of your digital life. 
 
-With a breathtaking, adaptive glassmorphic UI, NOVA shifts the paradigm from "chatting with an AI" to "commanding a sovereign digital entity." When activated, the Core Intelligence engine can traverse your emails, orchestrate your schedule, analyze your memory fragments, and execute multi-step deterministic workflows to handle real-world operations on your behalf.
+With a responsive light and dark UI, NOVA shifts the paradigm from "chatting with an AI" to "commanding a sovereign digital entity." When activated, the Core Intelligence engine can read your emails and schedule, search your memory and documents, and propose real-world actions that run once you approve them.
 
 ---
 
 ## CORE INTELLIGENCE ARCHITECTURE
 
-The neural pathways of NOVA are powered by LangGraph ReAct Agents, strictly constrained by Pydantic-validated tool schemas, ensuring zero-hallucination execution. 
+The neural pathways of NOVA are powered by LangGraph ReAct Agents, constrained by Pydantic-validated tool schemas. Sending email, creating events and writing to Gmail or Notion always wait for your approval.
 
 ### THE DIRECTIVE
 > "You are the central intelligence. You possess access to a suite of external integrations including Gmail, Calendar, and vector memories. You do not just answer questions; you execute operations, chain logic, and report results with unyielding precision."
@@ -46,9 +50,9 @@ graph TD
 ```
 
 At a macro scale, NOVA operates on a hyper-decoupled client-server architecture armed with real-time streaming:
-1. **The Interface (Next.js 15):** A luxury, minimalist, glassmorphic frontend utilizing Zustand state management. It renders rich temporal data, fluid layouts, and flawless dark-mode transitions while maintaining persistent WebSocket/SSE connections.
-2. **The Gateway (FastAPI):** A high-throughput asynchronous Python server. It validates encrypted JWTs via Clerk, routes highly concurrent requests, and pumps Server-Sent Events (SSE) tokens back to the client at lightning speeds.
-3. **The Cognitive Engine (LangGraph):** The autonomous orchestrator. It maintains deterministic conversational memory and dynamically decides whether to execute RAG (Retrieval-Augmented Generation) or instantiate a physical tool-chain loop.
+1. **The Interface (Next.js 16):** A responsive, accessible frontend utilizing Zustand state management, with light and dark themes and Server-Sent Event streaming.
+2. **The Gateway (FastAPI):** An asynchronous Python server. It validates JWTs via Clerk, enforces per-user isolation and rate limits, and pumps Server-Sent Events (SSE) tokens back to the client.
+3. **The Cognitive Engine (LangGraph):** The agent orchestrator. The client supplies the conversation history, and the engine decides when to search your knowledge base or call a tool.
 
 ### EXECUTION SEQUENCE (LOW-LEVEL DESIGN)
 
@@ -75,10 +79,10 @@ sequenceDiagram
 
 ## UNRIVALED CAPABILITIES & FUNCTIONALITIES
 
-- **AUTONOMOUS COMMUNICATIONS:** Command NOVA to scan your inbox, filter out noise, summarize high-priority threads, and automatically draft precise, context-aware responses.
-- **TEMPORAL MANAGEMENT:** Complete integration with your schedule. NOVA checks for conflicts, proposes times, and injects meetings directly into your calendar without a single click required from you.
-- **MEMORY FRAGMENTATION & RAG:** NOVA remembers. By vectorizing your notes, files, and interactions, NOVA retrieves exactly what you need, when you need it, cross-referencing your entire digital footprint.
-- **ADAPTIVE INTERFACE:** Fluid, hardware-accelerated animations. Dynamic sidebar layouts that morph into top-navigation arrays. Luxury dark modes. The UI bends to your workflow, not the other way around.
+- **COMMUNICATIONS:** Command NOVA to scan your inbox, summarize threads, and draft context-aware responses for your approval.
+- **TEMPORAL MANAGEMENT:** Integration with your schedule. NOVA checks free slots, proposes times, and creates events after you approve them.
+- **MEMORY FRAGMENTATION & RAG:** NOVA remembers. By vectorizing your notes and files, NOVA retrieves what you need when you turn on Context or Agent.
+- **ADAPTIVE INTERFACE:** A sidebar on desktop and a drawer on mobile, with light and dark themes that follow your system.
 
 ---
 
@@ -86,10 +90,10 @@ sequenceDiagram
 
 NOVA is forged from the most bleeding-edge frameworks available today:
 
-- **FRONTEND LAYER:** Next.js 15, React 19, Tailwind CSS v4, Zustand, Recharts, Clerk Auth.
-- **BACKEND LAYER:** Python 3.12, FastAPI, Uvicorn, Asynchronous SSE.
-- **INTELLIGENCE LAYER:** LangGraph (ReAct Architecture), LangChain, Llama-3, OpenAI.
-- **EXTERNAL INTEGRATIONS:** Google Workspace (Gmail API, Calendar API), Vector Checkpointing.
+- **FRONTEND LAYER:** Next.js 16, React 19, Tailwind CSS v4, Zustand, SWR, Recharts, Clerk Auth.
+- **BACKEND LAYER:** Python 3.12, FastAPI, Uvicorn, Asynchronous SSE, SQLite.
+- **INTELLIGENCE LAYER:** LangGraph (ReAct Architecture), LangChain, Groq and Ollama models, ChromaDB.
+- **EXTERNAL INTEGRATIONS:** Google Workspace (Gmail API, Calendar API), Notion.
 
 ---
 
@@ -129,6 +133,47 @@ You must forge the secure keys. Copy `.env.example` to `.env.local` in the `fron
 - **Authentication is required by default.** Without `CLERK_PEM_PUBLIC_KEY` the backend answers `503`. To run locally without Clerk, set `AUTH_DEV_MODE=true` and never do so on a reachable server.
 - **Gmail, Calendar and Notion** use one server-wide account and are available only to `INTEGRATIONS_OWNER_ID`.
 - **Documents and Memory** download the embedding model from `huggingface.co` on first use. On a network that blocks it, set `EMBEDDING_MODEL` to a local model folder.
+
+---
+
+## CONTINUOUS INTEGRATION
+
+[`production-ci.yml`](.github/workflows/production-ci.yml) builds, tests and packages the app.
+
+```mermaid
+graph LR
+    ID[Generate Build ID] --> B
+    RB[Resolve Source Branch] --> PA[Prepare Artifacts] --> B
+    RB --> B[Windows / Linux / macOS Build]
+    RB --> INFO[Show Code Commits / Build Run Summary]
+    B --> P[Package]
+    P --> V[Verify Package]
+    P --> E[End-to-End Tests]
+    V --> N[Notify on Failure]
+    E --> N
+```
+
+| Job | What it does |
+|---|---|
+| Windows, Linux, macOS Build | ESLint, Next.js build, TypeScript, ruff, mypy and pytest. Linux also audits dependencies. |
+| Package | Bundles the backend source and Linux frontend build with a manifest and SHA-256 checksums. |
+| Verify Package | Checks the checksums, boots the packaged backend and confirms it refuses requests when authentication is not configured. |
+| End-to-End Tests | Runs the browser flows, layout and accessibility checks in [`e2e/`](e2e/) against the package. A stub stands in for the language model. |
+| Notify on Failure | Runs only when a job fails. Posts to Teams if the `TEAMS_WEBHOOK_URL` secret is set. |
+
+**Triggers:** pushes to `main` and `ci/**`, pull requests to `main`, nightly at 02:00 IST, and manual runs with an optional branch, tag or commit.
+
+**Artifacts:** `nova-release-<build id>` is kept for 30 days. The packaged frontend is built without Clerk keys and points at `http://localhost:8000`, so your hosting must build it with production values. The workflow does not deploy anything.
+
+**Branches:** `main` is the default branch. Work on a feature branch (`ci/**` branches run the pipeline on every push) and merge into `main` once it is green. `master` keeps the earlier history and is no longer updated.
+
+**Run the browser tests locally:** build the frontend, start it on port 3000, start the backend on port 8000 with `AUTH_DEV_MODE=true` and `OLLAMA_BASE_URL=http://127.0.0.1:11500` (use a throwaway `DATABASE_URL` and `CHROMA_PERSIST_DIR`), then:
+```bash
+cd e2e
+npm ci
+npm run stub   # in its own terminal
+npm test       # needs Google Chrome
+```
 
 ---
 
