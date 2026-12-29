@@ -27,7 +27,8 @@ runs:
         if [ "$RUNNER_OS" = "Windows" ]; then bin="$RUNNER_TEMP/venv/Scripts"; else bin="$RUNNER_TEMP/venv/bin"; fi
         echo "$bin" >> "$GITHUB_PATH"
         export PATH="$bin:$PATH"
-        python -m pip install --quiet --upgrade pip
+        # Installed first so torch doesn't pull an older setuptools with known advisories from its index.
+        python -m pip install --quiet --upgrade pip "setuptools>=84.1.0"
         # The default Linux torch wheel pulls gigabytes of CUDA libraries the app never uses.
         if [ "$RUNNER_OS" = "Linux" ]; then
           python -m pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
