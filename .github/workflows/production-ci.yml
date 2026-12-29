@@ -420,16 +420,15 @@ jobs:
       - e2e
       - container
       - publish
-    if: failure()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # A job that never gets a runner ends as cancelled, which failure() does not catch.
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     steps:
       - env:
           WEBHOOK: ${{ secrets.TEAMS_WEBHOOK_URL }}
           RESULTS: ${{ toJSON(needs) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          failed=$(jq -r '[to_entries[] | select(.value.result == "failure") | .key] | join(", ")' <<< "$RESULTS")
+          failed=$(jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")' <<< "$RESULTS")
           echo "::error::Failed jobs: $failed"
           if [ -z "$WEBHOOK" ]; then
             echo "TEAMS_WEBHOOK_URL is not set, so no Teams message was sent." >> "$GITHUB_STEP_SUMMARY"
