@@ -1,141 +1,99 @@
 "use client";
 
-import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { 
-  MessageSquare, 
-  LayoutDashboard, 
-  CheckSquare, 
-  CalendarDays, 
-  BarChart3,
-  Settings,
-  LogOut,
-  Triangle,
-  PanelLeftClose,
-  PanelTopClose
-} from "lucide-react";
-import { useClerk } from "@clerk/nextjs";
+import { UserButton } from "@clerk/nextjs";
+import { BarChart3, CalendarDays, CheckSquare, LayoutDashboard, LogOut, MessageSquare } from "lucide-react";
+import { useAppAuth } from "@/lib/auth";
+import ThemeToggle from "./ThemeToggle";
+
+const NAV_ITEMS = [
+  { name: "Chat", href: "/chat", icon: MessageSquare },
+  { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+  { name: "Tasks", href: "/tasks", icon: CheckSquare },
+  { name: "Routines", href: "/routines", icon: CalendarDays },
+  { name: "Progress", href: "/progress", icon: BarChart3 },
+];
 
 interface SidebarProps {
-  isCollapsed?: boolean;
-  onToggle?: () => void;
+  collapsed?: boolean;
+  onNavigate?: () => void;
 }
 
-const MinimalLogo = ({ horizontal }: { horizontal?: boolean }) => (
-  <div className={`rounded-full flex items-center justify-center bg-foreground text-background shadow-sm ${horizontal ? 'w-8 h-8' : 'w-10 h-10'}`}>
-    <Triangle className={`${horizontal ? 'w-4 h-4' : 'w-5 h-5'} fill-current`} strokeWidth={1} />
-  </div>
-);
-
-export default function Sidebar({ isCollapsed = false, onToggle }: SidebarProps) {
+export default function Sidebar({ collapsed = false, onNavigate }: SidebarProps) {
   const pathname = usePathname();
-  const { signOut } = useClerk();
-
-  const navItems = [
-    { name: "Chat", href: "/chat", icon: MessageSquare },
-    { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-    { name: "Tasks", href: "/tasks", icon: CheckSquare },
-    { name: "Routines", href: "/routines", icon: CalendarDays },
-    { name: "Progress", href: "/progress", icon: BarChart3 },
-  ];
-
-  if (isCollapsed) {
-    return (
-      <header className="w-full glass-panel flex items-center justify-between px-6 py-3 flex-shrink-0 relative z-10 rounded-2xl">
-        <div className="flex items-center gap-4">
-          <MinimalLogo horizontal />
-          <h1 className="text-[12px] font-medium tracking-[0.2em] text-foreground uppercase hidden md:block">Nova</h1>
-          <button onClick={onToggle} className="p-2 text-text-muted hover:text-foreground transition-smooth ml-2 rounded-xl hover:bg-foreground/5">
-             <PanelLeftClose className="w-5 h-5" strokeWidth={1.5} />
-          </button>
-        </div>
-        
-        <nav className="flex items-center gap-2 overflow-x-auto custom-scrollbar flex-1 justify-center px-4">
-          {navItems.map((item) => {
-            const isActive = pathname === item.href;
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.name}
-                href={item.href}
-                className={`flex items-center gap-2 px-3 py-2 rounded-xl text-sm transition-smooth font-medium ${
-                  isActive 
-                    ? "bg-foreground/5 text-foreground shadow-sm" 
-                    : "text-text-muted hover:text-foreground hover:bg-foreground/5"
-                }`}
-              >
-                <Icon className={`w-[16px] h-[16px] ${isActive ? "text-foreground" : "text-text-muted group-hover:text-foreground"}`} strokeWidth={1.5} />
-                <span className="hidden lg:block whitespace-nowrap">{item.name}</span>
-              </Link>
-            );
-          })}
-        </nav>
-        
-        <div className="flex items-center gap-2">
-          <button className="p-2 text-text-muted hover:text-foreground hover:bg-foreground/5 rounded-xl transition-smooth">
-            <Settings className="w-5 h-5" strokeWidth={1.5} />
-          </button>
-          <button 
-            onClick={() => signOut({ redirectUrl: "/" })}
-            className="p-2 text-text-muted hover:text-red-500 hover:bg-red-500/10 rounded-xl transition-smooth"
-          >
-            <LogOut className="w-5 h-5 group-hover:text-red-500" strokeWidth={1.5} />
-          </button>
-        </div>
-      </header>
-    );
-  }
+  const { mode, signOut, openAccount } = useAppAuth();
 
   return (
-    <aside className="w-64 h-full glass-panel flex flex-col flex-shrink-0 relative z-10 rounded-2xl overflow-hidden transition-all duration-300">
-      {/* Brand Header */}
-      <div className="p-8 pb-4 relative">
-         <button onClick={onToggle} className="absolute top-4 right-4 p-2 text-text-muted hover:text-foreground transition-smooth rounded-xl hover:bg-foreground/5">
-            <PanelTopClose className="w-5 h-5" strokeWidth={1.5} />
-         </button>
-        <div className="flex flex-col items-center gap-4">
-          <MinimalLogo />
-          <h1 className="text-[14px] font-medium tracking-[0.2em] text-foreground uppercase">Nova</h1>
-        </div>
-      </div>
-
-      {/* Navigation */}
-      <nav className="flex-1 px-4 py-4 space-y-1 overflow-y-auto custom-scrollbar">
-        {navItems.map((item) => {
-          const isActive = pathname === item.href;
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.name}
-              href={item.href}
-              className={`flex items-center gap-4 px-4 py-3 rounded-xl text-sm transition-smooth font-medium group relative overflow-hidden ${
-                isActive 
-                  ? "bg-foreground/5 text-foreground shadow-sm" 
-                  : "text-text-muted hover:text-foreground hover:bg-foreground/5"
-              }`}
-            >
-              <Icon className={`w-[18px] h-[18px] transition-colors relative z-10 ${isActive ? "text-foreground" : "text-text-muted group-hover:text-foreground"}`} strokeWidth={1.5} />
-              <span className="relative z-10">{item.name}</span>
-            </Link>
-          );
-        })}
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-2">
+      <nav aria-label="Main">
+        <ul className="flex flex-col gap-1">
+          {NAV_ITEMS.map((item) => {
+            const active = pathname === item.href;
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  onClick={onNavigate}
+                  aria-current={active ? "page" : undefined}
+                  title={collapsed ? item.name : undefined}
+                  className={`flex min-h-11 items-center gap-3 rounded-md text-sm font-medium hover:bg-elevated ${
+                    collapsed ? "justify-center" : "px-3"
+                  } ${active ? "bg-elevated text-primary shadow-[inset_2px_0_0_var(--accent)]" : "text-secondary"}`}
+                >
+                  <item.icon aria-hidden className="size-4 shrink-0" />
+                  <span className={collapsed ? "sr-only" : ""}>{item.name}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
       </nav>
 
-      {/* Footer */}
-      <div className="p-4 space-y-1 mt-auto">
-        <button className="w-full flex items-center gap-4 px-4 py-3 rounded-xl text-sm font-medium text-text-muted hover:text-foreground hover:bg-foreground/5 transition-smooth">
-          <Settings className="w-[18px] h-[18px]" strokeWidth={1.5} />
-          Settings
-        </button>
-        <button 
-          onClick={() => signOut({ redirectUrl: "/" })}
-          className="w-full flex items-center gap-4 px-4 py-3 rounded-xl text-sm font-medium text-text-muted hover:text-red-500 hover:bg-red-500/10 transition-smooth"
-        >
-          <LogOut className="w-[18px] h-[18px] group-hover:text-red-500" strokeWidth={1.5} />
-          Sign Out
-        </button>
+      <div className={`mt-auto flex flex-col gap-2 ${collapsed ? "items-center" : ""}`}>
+        <ThemeToggle compact={collapsed} />
+        {mode === "clerk" ? (
+          <div className={`flex items-center gap-2 ${collapsed ? "flex-col" : "px-3"}`}>
+            {/* Clerk's popover would render beneath the modal drawer, so the drawer opens the profile instead. */}
+            {onNavigate ? (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  onNavigate();
+                  openAccount?.();
+                }}
+              >
+                Account
+              </button>
+            ) : (
+              <UserButton
+                appearance={{ elements: { userButtonTrigger: { minWidth: 44, minHeight: 44, justifyContent: "center" } } }}
+              />
+            )}
+            <button
+              type="button"
+              className={`btn btn-ghost ${collapsed ? "btn-icon" : ""}`}
+              onClick={() => signOut?.()}
+              aria-label="Sign out"
+            >
+              <LogOut aria-hidden className="size-4" />
+              {!collapsed && "Sign out"}
+            </button>
+          </div>
+        ) : (
+          <p className={collapsed ? "text-xs text-warning" : "px-3 text-xs text-muted"}>
+            {collapsed ? (
+              <span title="Local mode: sign-in is off">Local</span>
+            ) : (
+              <>
+                <span className="chip text-warning">Local mode</span>
+                <span className="mt-1 block">Sign-in is off. The server decides what to accept.</span>
+              </>
+            )}
+          </p>
+        )}
       </div>
-    </aside>
+    </div>
   );
 }

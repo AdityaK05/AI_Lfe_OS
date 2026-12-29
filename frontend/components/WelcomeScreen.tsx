@@ -1,42 +1,31 @@
 "use client";
 
-import React from "react";
-import { Sparkles } from "lucide-react";
-
 interface WelcomeScreenProps {
   onSuggestion: (text: string) => void;
+  disabled?: boolean;
 }
 
-const SUGGESTIONS = [
-  "What can you do?",
-  "Help me plan my day",
-  "Write some code",
-];
+const SUGGESTIONS = ["Help me plan my day", "What are my open tasks?", "Draft an email"];
 
-export default function WelcomeScreen({ onSuggestion }: WelcomeScreenProps) {
+export default function WelcomeScreen({ onSuggestion, disabled }: WelcomeScreenProps) {
   return (
-    <div className="flex flex-col items-center justify-center h-full text-center animate-fade-in mt-12">
-      <div className="w-24 h-24 rounded-full bg-foreground/5 border border-border shadow-md flex items-center justify-center mb-8 relative overflow-hidden group hover:scale-105 transition-smooth hover:shadow-lg">
-        <Sparkles className="w-10 h-10 text-foreground" strokeWidth={1.5} />
-      </div>
-      <h2 className="text-3xl font-semibold text-foreground mb-4 tracking-tight">
-        Hello. I'm Nova.
-      </h2>
-      <p className="text-[15px] text-text-muted max-w-md leading-relaxed font-medium">
-        Your personal AI operating system. Ask me anything — I can help
-        with code, research, planning, and more.
-      </p>
-      <div className="flex gap-3 mt-8">
+    <div className="flex flex-col items-start gap-3">
+      <h2 className="text-lg">Start a conversation</h2>
+      <p className="text-sm text-secondary">The server keeps no chat history. Reloading this page clears it.</p>
+      <ul className="flex flex-wrap gap-2">
         {SUGGESTIONS.map((suggestion) => (
-          <button
-            key={suggestion}
-            onClick={() => onSuggestion(suggestion)}
-            className="px-5 py-3 text-[14px] font-medium rounded-full glass-panel hover:text-foreground hover:bg-foreground/5 transition-smooth hover:-translate-y-1 active:scale-95"
-          >
-            {suggestion}
-          </button>
+          <li key={suggestion}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={disabled}
+              onClick={() => onSuggestion(suggestion)}
+            >
+              {suggestion}
+            </button>
+          </li>
         ))}
-      </div>
+      </ul>
     </div>
   );
 }

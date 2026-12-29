@@ -1,126 +1,131 @@
 "use client";
 
-import React, { useState, useRef, useCallback } from "react";
-import { useAuth } from "@clerk/nextjs";
-import { uploadDocument } from "@/lib/api";
-import { Paperclip, Loader2, CheckCircle2, Send, ArrowUp } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { ArrowUp, Paperclip, Square } from "lucide-react";
+import { MAX_MESSAGE_CHARS, UPLOAD_ACCEPT, validateUpload } from "@/lib/api";
+import { useApi, useSubmit } from "@/lib/hooks";
+import { useChatStore } from "@/store/chatStore";
+import { ErrorNotice } from "./ui";
 
 interface ChatInputProps {
   onSend: (message: string) => void;
-  disabled?: boolean;
+  onStop: () => void;
+  isStreaming: boolean;
+  canSend: boolean;
 }
 
-export default function ChatInput({ onSend, disabled }: ChatInputProps) {
-  const [input, setInput] = useState("");
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadSuccess, setUploadSuccess] = useState(false);
-  
+export default function ChatInput({ onSend, onStop, isStreaming, canSend }: ChatInputProps) {
+  const api = useApi();
+  const draft = useChatStore((state) => state.draft);
+  const setDraft = useChatStore((state) => state.setDraft);
+  const upload = useSubmit();
+  const [uploaded, setUploaded] = useState<string | null>(null);
+  const [invalidFile, setInvalidFile] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const { getToken, userId } = useAuth();
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  const handleSend = useCallback(() => {
-    const trimmed = input.trim();
-    if (!trimmed || disabled) return;
-    onSend(trimmed);
-    setInput("");
+  useEffect(() => {
+    const element = textareaRef.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight + 2, 160)}px`;
+  }, [draft]);
 
-    // Reset textarea height
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-    }
-  }, [input, disabled, onSend]);
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
+  const submit = () => {
+    const text = draft.trim();
+    if (!text || isStreaming || !canSend) return;
+    setDraft("");
+    onSend(text);
   };
 
-  const handleInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setInput(e.target.value);
-    
-    const el = e.target;
-    el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 160) + "px";
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" || event.shiftKey) return;
+    // keyCode 229 covers browsers that end IME composition before keydown.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    submit();
   };
 
-  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
-
-    setIsUploading(true);
-    setUploadSuccess(false);
-
-    try {
-      const token = await getToken();
-      await uploadDocument(file, userId || "default", token);
-      setUploadSuccess(true);
-      setTimeout(() => setUploadSuccess(false), 3000);
-    } catch (err: any) {
-      alert(`Upload failed: ${err.message}`);
-    } finally {
-      setIsUploading(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
-    }
+    const problem = validateUpload(file);
+    setInvalidFile(problem);
+    setUploaded(null);
+    upload.clearError();
+    if (problem) return;
+    void upload.run(async () => {
+      const result = await api.uploadDocument(file);
+      const hint = useChatStore.getState().useAgent ? "Agent can search it." : "Turn on Context to use it in Chat.";
+      setUploaded(`Added ${result.title}. ${hint}`);
+    });
   };
 
   return (
-    <div className="relative flex items-end gap-3 px-5 py-3 glass-panel focus-within:border-foreground/30 focus-within:shadow-md transition-smooth rounded-[24px]">
-      
-      <input
-        type="file"
-        ref={fileInputRef}
-        onChange={handleFileSelect}
-        accept=".pdf,.txt,.md,.markdown"
-        className="hidden"
-      />
+    <div className="flex flex-col gap-2">
+      {upload.busy && (
+        <p role="status" className="text-sm text-muted">
+          Uploading document…
+        </p>
+      )}
+      {uploaded && (
+        <p role="status" className="text-sm text-success">
+          {uploaded}
+        </p>
+      )}
+      {invalidFile && (
+        <p role="alert" className="text-sm text-danger">
+          {invalidFile}
+        </p>
+      )}
+      {upload.error && <ErrorNotice error={upload.error} />}
 
-      <button
-        onClick={() => fileInputRef.current?.click()}
-        disabled={disabled || isUploading}
-        title="Upload Document for RAG"
-        className={`flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center transition-smooth ${
-          uploadSuccess 
-            ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20" 
-            : isUploading
-            ? "bg-foreground/5 text-foreground/50"
-            : "bg-transparent text-text-muted hover:text-foreground hover:bg-foreground/5 border border-transparent hover:border-border"
-        } disabled:opacity-50`}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+        className="flex items-end gap-2"
       >
-        {isUploading ? (
-          <Loader2 className="w-5 h-5 animate-spin" />
-        ) : uploadSuccess ? (
-          <CheckCircle2 className="w-5 h-5" />
+        <input ref={fileRef} type="file" accept={UPLOAD_ACCEPT} onChange={handleFile} className="hidden" />
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
+          onClick={() => fileRef.current?.click()}
+          disabled={upload.busy}
+          aria-label="Upload document"
+          title="Upload document (PDF, TXT or MD, up to 10 MB)"
+        >
+          <Paperclip aria-hidden className="size-5" />
+        </button>
+        <textarea
+          ref={textareaRef}
+          id="chat-input"
+          aria-label="Message"
+          className="field max-h-40 flex-1 resize-none"
+          rows={1}
+          maxLength={MAX_MESSAGE_CHARS}
+          placeholder="Ask Nova"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={handleKeyDown}
+        />
+        {isStreaming ? (
+          <button type="button" className="btn btn-secondary btn-icon" onClick={onStop} aria-label="Stop generating">
+            <Square aria-hidden className="size-4" />
+          </button>
         ) : (
-          <Paperclip className="w-5 h-5" strokeWidth={1.5} />
+          <button
+            type="submit"
+            className="btn btn-primary btn-icon"
+            disabled={!draft.trim() || !canSend}
+            aria-label="Send message"
+          >
+            <ArrowUp aria-hidden className="size-5" />
+          </button>
         )}
-      </button>
-
-      <textarea
-        ref={textareaRef}
-        value={input}
-        onChange={handleInput}
-        onKeyDown={handleKeyDown}
-        disabled={disabled}
-        placeholder={disabled ? "Processing..." : "Ask Nova..."}
-        rows={1}
-        className="flex-1 bg-transparent text-foreground placeholder-text-muted resize-none outline-none text-[15px] leading-relaxed max-h-40 scrollbar-thin py-2.5"
-        id="chat-input"
-      />
-
-      <button
-        onClick={handleSend}
-        disabled={disabled || !input.trim()}
-        className="flex-shrink-0 w-10 h-10 rounded-full bg-foreground text-background flex items-center justify-center transition-smooth hover:scale-105 active:scale-95 disabled:opacity-30 disabled:hover:scale-100 shadow-sm"
-        id="send-button"
-        aria-label="Send message"
-      >
-        <ArrowUp className="w-5 h-5" strokeWidth={2} />
-      </button>
+      </form>
     </div>
   );
 }

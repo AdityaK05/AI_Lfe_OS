@@ -1,47 +1,45 @@
-import type { Metadata } from "next";
-import { ClerkProvider } from "@clerk/nextjs";
-import { Inter } from "next/font/google";
-import Sidebar from "@/components/Sidebar";
+import type { Metadata, Viewport } from "next";
+import { Inter, JetBrains_Mono } from "next/font/google";
+import AuthGate from "@/components/AuthGate";
+import AuthProvider from "@/components/AuthProvider";
 import LayoutWrapper from "@/components/LayoutWrapper";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
 
-const inter = Inter({
-  variable: "--font-sans",
-  subsets: ["latin"],
-  display: "swap",
-});
+const inter = Inter({ variable: "--font-inter", subsets: ["latin"], display: "swap" });
+const mono = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["latin"], display: "swap" });
 
 export const metadata: Metadata = {
-  title: "AI Life OS — Nova",
-  description: "Next-gen AI operating system powered by your life's data.",
-  icons: {
-    icon: "/favicon.ico",
-  },
-  keywords: ["AI", "assistant", "Nova", "LLM", "chat"],
+  title: { default: "Nova", template: "%s · Nova" },
+  description: "Nova, a private assistant for chat, tasks and routines.",
+  robots: { index: false, follow: false },
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f5f5f5" },
+    { media: "(prefers-color-scheme: dark)", color: "#121212" },
+  ],
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <ClerkProvider>
-      <html lang="en" className={`${inter.variable} h-full antialiased`} suppressHydrationWarning>
-        <body className="min-h-full flex flex-col bg-background text-foreground transition-colors duration-500">
-          <ThemeProvider
-            attribute="class"
-            defaultTheme="dark"
-            enableSystem={false}
-            disableTransitionOnChange
-          >
-            <LayoutWrapper>
-              {children}
-            </LayoutWrapper>
-          </ThemeProvider>
-        </body>
-      </html>
-    </ClerkProvider>
+    <html lang="en" className={`${inter.variable} ${mono.variable} antialiased`} suppressHydrationWarning>
+      <body>
+        <a href="#main" className="skip-link">
+          Skip to content
+        </a>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          <AuthProvider>
+            <AuthGate>
+              <LayoutWrapper>{children}</LayoutWrapper>
+            </AuthGate>
+          </AuthProvider>
+        </ThemeProvider>
+      </body>
+    </html>
   );
 }
