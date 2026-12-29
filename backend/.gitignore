@@ -1,0 +1,2 @@
+# The root ignore rules match *.env*; the template must still be tracked.
+!.env.example

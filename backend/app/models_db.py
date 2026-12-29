@@ -1,36 +1,57 @@
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Enum
-from sqlalchemy.orm import relationship
 import enum
-import datetime
-from .database import Base
+from datetime import datetime
+from typing import Any
 
-class TaskStatus(str, enum.Enum):
+from sqlalchemy import JSON, ForeignKey, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+from app.timeutils import utcnow
+
+
+class TaskStatus(enum.StrEnum):
     TODO = 'TODO'
     IN_PROGRESS = 'IN_PROGRESS'
     DONE = 'DONE'
 
+
 class Task(Base):
     __tablename__ = 'tasks'
-    id = Column(Integer, primary_key=True, index=True)
-    title = Column(String, index=True)
-    description = Column(String, nullable=True)
-    status = Column(String, default=TaskStatus.TODO)
-    due_date = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
-    user_id = Column(String, index=True)
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    title: Mapped[str | None] = mapped_column(String, index=True)
+    description: Mapped[str | None] = mapped_column(String)
+    status: Mapped[str | None] = mapped_column(String, default=TaskStatus.TODO.value)
+    due_date: Mapped[datetime | None]
+    created_at: Mapped[datetime | None] = mapped_column(default=utcnow)
+    completed_at: Mapped[datetime | None]
+    user_id: Mapped[str | None] = mapped_column(String, index=True)
+
 
 class Routine(Base):
     __tablename__ = 'routines'
-    id = Column(Integer, primary_key=True, index=True)
-    title = Column(String, index=True)
-    frequency = Column(String, default='daily')
-    time_of_day = Column(String, nullable=True)
-    user_id = Column(String, index=True)
-    logs = relationship('HabitLog', back_populates='routine')
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    title: Mapped[str | None] = mapped_column(String, index=True)
+    frequency: Mapped[str | None] = mapped_column(String, default='daily')
+    time_of_day: Mapped[str | None] = mapped_column(String)
+    user_id: Mapped[str | None] = mapped_column(String, index=True)
+    logs: Mapped[list['HabitLog']] = relationship(back_populates='routine')
+
 
 class HabitLog(Base):
     __tablename__ = 'habit_logs'
-    id = Column(Integer, primary_key=True, index=True)
-    routine_id = Column(Integer, ForeignKey('routines.id'))
-    completed_at = Column(DateTime, default=datetime.datetime.utcnow)
-    routine = relationship('Routine', back_populates='logs')
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    routine_id: Mapped[int | None] = mapped_column(ForeignKey('routines.id'))
+    completed_at: Mapped[datetime | None] = mapped_column(default=utcnow)
+    routine: Mapped[Routine] = relationship(back_populates='logs')
+
+
+class AgentAction(Base):
+    __tablename__ = 'agent_actions'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    tool: Mapped[str] = mapped_column(String)
+    args: Mapped[dict[str, Any]] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String, default='pending', index=True)
+    result: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    decided_at: Mapped[datetime | None]

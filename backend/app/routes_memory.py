@@ -1,52 +1,68 @@
 import logging
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
-from app.models import MemoryStoreRequest, MemoryQueryRequest
-from app.memory_manager import store_memory, query_memory, list_user_documents
+from collections.abc import Callable
+from typing import Annotated
+
+from fastapi import APIRouter, File, UploadFile
+
+from app.config import get_settings
+from app.deps import UserId
 from app.document_ingestion import ingest_document
-from app.chain import clear_memory
+from app.errors import AppError, log_exception
+from app.memory_manager import list_user_documents, query_memory, store_memory
+from app.models import MemoryQueryRequest, MemoryStoreRequest
+
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+
+def _storage[T](operation: Callable[[], T]) -> T:
+    try:
+        return operation()
+    except Exception as exc:
+        log_exception(logger, 'Vector storage operation failed', exc)
+        raise AppError(503, 'Memory storage is unavailable', 'storage_unavailable') from None
+
+
+# Plain `def` routes: chroma and the embedding model block.
 @router.post('/memory/store')
-async def api_store_memory(request: MemoryStoreRequest):
-    doc_id = store_memory(request.user_id, request.text, request.metadata)
+def api_store_memory(request: MemoryStoreRequest, user_id: UserId):
+    doc_id = _storage(lambda: store_memory(user_id, request.text, dict(request.metadata)))
     return {'id': doc_id, 'status': 'stored'}
 
+
 @router.post('/memory/query')
-async def api_query_memory(request: MemoryQueryRequest):
-    results = query_memory(request.user_id, request.query, request.k)
+def api_query_memory(request: MemoryQueryRequest, user_id: UserId):
+    results = _storage(lambda: query_memory(user_id, request.query, request.k))
     return {'results': results, 'count': len(results)}
 
-@router.delete('/memory/{user_id}')
-async def delete_memory(user_id: str):
-    cleared = clear_memory(user_id)
-    return {'cleared': cleared, 'user_id': user_id}
 
 @router.get('/memory/recent')
-async def api_get_recent_memory(user_id: str='default'):
-    try:
-        results = query_memory(user_id, 'goals plans', 3)
-        if not results:
-            raise ValueError('No memories found')
-        return {'results': results, 'count': len(results)}
-    except Exception as e:
-        logger.warning(f'Real fetch failed: {e}')
-        return {'results': [], 'count': 0}
+def api_get_recent_memory(user_id: UserId):
+    results = _storage(lambda: query_memory(user_id, 'goals plans', 3))
+    return {'results': results, 'count': len(results)}
+
 
 @router.post('/documents/upload')
-async def upload_document(file: UploadFile=File(...), user_id: str=Form(default='default')):
+def upload_document(user_id: UserId, file: Annotated[UploadFile, File()]):
     if not file.filename:
-        raise HTTPException(status_code=400, detail='No filename provided')
-    file_bytes = await file.read()
+        raise AppError(400, 'No filename provided')
+    max_bytes = get_settings().max_upload_bytes
+    file_bytes = file.file.read(max_bytes + 1)
     if not file_bytes:
-        raise HTTPException(status_code=400, detail='Empty file')
-    try:
-        result = ingest_document(user_id, file.filename, file_bytes)
-        return {'doc_id': result.doc_id, 'title': result.title, 'source': result.source, 'chunks_added': result.chunks_added, 'total_chars': result.total_chars}
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise AppError(400, 'Empty file')
+    if len(file_bytes) > max_bytes:
+        raise AppError(413, 'The file is too large', 'too_large')
+    result = ingest_document(user_id, file.filename, file_bytes)
+    return {
+        'doc_id': result.doc_id,
+        'title': result.title,
+        'source': result.source,
+        'chunks_added': result.chunks_added,
+        'total_chars': result.total_chars,
+    }
+
 
 @router.get('/documents/list')
-async def api_list_documents(user_id: str='default'):
-    docs = list_user_documents(user_id)
+def api_list_documents(user_id: UserId):
+    docs = _storage(lambda: list_user_documents(user_id))
     return {'documents': docs, 'count': len(docs)}

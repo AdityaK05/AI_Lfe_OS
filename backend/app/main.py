@@ -1,121 +1,197 @@
+import json
 import logging
-from fastapi import FastAPI
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from app.config import get_settings
-from app.models import ChatRequestWithRAG, TokenEvent
-from app.chain import stream_chat
-from app.llm_router import get_supported_models
-from app.rag_chain import stream_rag_chat
-from app.routes_memory import router as memory_router
+
+from app.chain import stream_chat, to_langchain_messages, trim_history
 from app.clerk_middleware import ClerkMiddleware
-from app.tools.calendar_tool import list_events as calendar_list_events
-from app.tools.gmail_tool import get_inbox as gmail_get_inbox
-from app.database import engine
-from app import models_db
+from app.config import get_settings
+from app.database import init_db
+from app.deps import UserId
+from app.errors import get_request_id, log_exception, register_error_handlers
+from app.graph import get_graph
+from app.llm_router import LLMRouter, get_supported_models
+from app.middleware import (
+    BodyLimitMiddleware,
+    QueryStringLogFilter,
+    RequestContextMiddleware,
+    UnhandledErrorMiddleware,
+)
+from app.models import ChatRequest
+from app.rag_chain import stream_rag_chat
+from app.rate_limit import SlidingWindowLimiter
+from app.routes_actions import router as actions_router
+from app.routes_integrations import router as integrations_router
+from app.routes_memory import router as memory_router
 from app.routes_productivity import router as productivity_router
-models_db.Base.metadata.create_all(bind=engine)
+
 logging.basicConfig(level=logging.INFO, format='%(asctime)s │ %(name)-20s │ %(levelname)-7s │ %(message)s')
 logger = logging.getLogger(__name__)
-app = FastAPI(title='AI Life OS — Core Intelligence', description='Streaming conversational AI with smart LLM routing and RAG', version='0.2.0')
-settings = get_settings()
-app.add_middleware(ClerkMiddleware, public_routes=['/health', '/models', '/docs', '/openapi.json'])
-app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=True, allow_methods=['*'], allow_headers=['*'])
-app.include_router(memory_router)
-app.include_router(productivity_router)
+_access_log_filter = QueryStringLogFilter()
 
-async def _sse_generator(request: ChatRequestWithRAG):
+CHAT_ERROR = 'The model is unavailable right now. Try again in a moment or choose a different model.'
+CHAT_INTERRUPTED = 'The response was interrupted. Send your message again to retry.'
+AGENT_ERROR = 'The agent could not finish. Try again, or choose a different model.'
+
+core_router = APIRouter()
+
+
+def _sse(payload: dict[str, Any]) -> str:
+    return f'data: {json.dumps(payload)}\n\n'
+
+
+def _event_stream(generator: AsyncIterator[str]) -> StreamingResponse:
+    return StreamingResponse(
+        generator, media_type='text/event-stream', headers={'Connection': 'keep-alive', 'X-Accel-Buffering': 'no'}
+    )
+
+
+async def _chat_events(payload: ChatRequest, user_id: str, request_id: str) -> AsyncIterator[str]:
+    router = LLMRouter()
+    model = payload.model.value
+    started = False
     try:
-        if request.use_rag:
-            # Fallback to standard chat since RAG is disabled due to memory constraints
-            token_stream = stream_chat(messages=request.messages, model_name=request.model, user_id=request.user_id)
+        if payload.use_rag and get_settings().rag_enabled:
+            tokens = stream_rag_chat(payload.messages, model, user_id, router)
         else:
-            token_stream = stream_chat(messages=request.messages, model_name=request.model, user_id=request.user_id)
-        async for token in token_stream:
-            event = TokenEvent(token=token, done=False)
-            yield f'data: {event.model_dump_json()}\n\n'
-        done_event = TokenEvent(token='', done=True)
-        yield f'data: {done_event.model_dump_json()}\n\n'
-    except (ValueError, ConnectionError) as e:
-        error_event = TokenEvent(error=str(e), done=True)
-        yield f'data: {error_event.model_dump_json()}\n\n'
-    except Exception as e:
-        logger.exception('Unexpected error during streaming')
-        error_event = TokenEvent(error=f'Internal error: {type(e).__name__}', done=True)
-        yield f'data: {error_event.model_dump_json()}\n\n'
+            tokens = stream_chat(payload.messages, model, router)
+        async for token in tokens:
+            started = True
+            yield _sse({'token': token, 'done': False})
+        yield _sse({'token': '', 'done': True, 'model': router.model_used or model})
+    except Exception as exc:
+        log_exception(logger, f'Chat streaming failed (request_id={request_id})', exc)
+        message = CHAT_INTERRUPTED if started else CHAT_ERROR
+        yield _sse({'token': '', 'done': True, 'error': message, 'request_id': request_id})
 
-@app.post('/chat')
-async def chat(request: ChatRequestWithRAG):
-    logger.info('Chat request: model=%s user=%s rag=%s msgs=%d', request.model, request.user_id, request.use_rag, len(request.messages))
-    return StreamingResponse(_sse_generator(request), media_type='text/event-stream', headers={'Cache-Control': 'no-cache', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no'})
 
-async def _agent_sse_generator(request: ChatRequestWithRAG):
+async def _agent_events(payload: ChatRequest, user_id: str, request_id: str) -> AsyncIterator[str]:
+    proposed: list[dict[str, Any]] = []
+    announced: set[int] = set()
+
+    def approvals() -> list[str]:
+        events = []
+        while proposed:
+            item = proposed.pop(0)
+            if item['id'] in announced:
+                continue
+            announced.add(item['id'])
+            action = {key: item[key] for key in ('id', 'tool', 'summary', 'args', 'status')}
+            events.append(_sse({'token': '', 'done': False, 'action': action}))
+        return events
+
+    model = payload.model.value
     try:
-        from langchain_core.messages import HumanMessage, AIMessage
-        from app.graph import get_graph
-        graph = get_graph(request.user_id)
-        lc_messages = []
-        for m in request.messages:
-            if m.role == 'user':
-                lc_messages.append(HumanMessage(content=m.content))
-            elif m.role == 'assistant':
-                lc_messages.append(AIMessage(content=m.content))
-        initial_state = {'messages': lc_messages, 'tool_results': [], 'metadata': {}}
-        async for event in graph.astream_events(initial_state, version='v1'):
-            kind = event['event']
-            if kind == 'on_chat_model_stream':
-                node = event.get('metadata', {}).get('langgraph_node')
-                if node == 'agent':
-                    chunk = event['data']['chunk'].content
-                    if isinstance(chunk, str) and chunk:
-                        ev = TokenEvent(token=chunk, done=False)
-                        yield f'data: {ev.model_dump_json()}\n\n'
-        done_event = TokenEvent(token='', done=True)
-        yield f'data: {done_event.model_dump_json()}\n\n'
-    except Exception as e:
-        logger.exception('Agent streaming error')
-        error_event = TokenEvent(error=str(e), done=True)
-        yield f'data: {error_event.model_dump_json()}\n\n'
+        graph = get_graph(user_id, model, proposed.append, payload.timezone or 'UTC')
+        state = {'messages': to_langchain_messages(trim_history(payload.messages))}
+        async for event in graph.astream_events(state, version='v2'):
+            for approval in approvals():
+                yield approval
+            if event['event'] == 'on_chat_model_stream' and event.get('metadata', {}).get('langgraph_node') == 'agent':
+                chunk = event['data']['chunk'].content
+                if isinstance(chunk, str) and chunk:
+                    yield _sse({'token': chunk, 'done': False})
+        for approval in approvals():
+            yield approval
+        yield _sse({'token': '', 'done': True, 'model': model})
+    except Exception as exc:
+        log_exception(logger, f'Agent streaming failed (request_id={request_id})', exc)
+        for approval in approvals():
+            yield approval
+        yield _sse({'token': '', 'done': True, 'error': AGENT_ERROR, 'request_id': request_id})
 
-@app.post('/agent/run')
-async def agent_run(request: ChatRequestWithRAG):
-    logger.info('Agent run request for user=%s', request.user_id)
-    return StreamingResponse(_agent_sse_generator(request), media_type='text/event-stream', headers={'Cache-Control': 'no-cache', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no'})
 
-@app.get('/models')
+@core_router.post('/chat')
+async def chat(payload: ChatRequest, user_id: UserId, request: Request):
+    logger.info(
+        'Chat request: model=%s user=%s rag=%s msgs=%d',
+        payload.model.value,
+        user_id,
+        payload.use_rag,
+        len(payload.messages),
+    )
+    return _event_stream(_chat_events(payload, user_id, get_request_id(request)))
+
+
+@core_router.post('/agent/run')
+async def agent_run(payload: ChatRequest, user_id: UserId, request: Request):
+    logger.info('Agent run request: model=%s user=%s', payload.model.value, user_id)
+    return _event_stream(_agent_events(payload, user_id, get_request_id(request)))
+
+
+@core_router.get('/models')
 async def list_models():
     return {'models': get_supported_models()}
 
-@app.get('/health')
+
+@core_router.get('/health')
 async def health():
-    return {'status': 'ok', 'service': 'ai-life-os-core', 'version': '0.2.0', 'groq_configured': settings.has_groq_key, 'modules': ['core-intelligence', 'long-term-memory']}
-
-@app.get('/calendar/events')
-async def get_calendar_events(days: int=7):
-    try:
-        events = calendar_list_events(days=days)
-        if events and isinstance(events, list) and len(events) > 0 and 'error' in events[0]:
-            return {'error': events[0]['error'], 'events': []}
-        return {'events': events}
-    except Exception as e:
-        logger.error(f'Failed to fetch calendar events: {e}')
-        return {'error': str(e), 'events': []}
+    return {
+        'status': 'ok',
+        'service': 'ai-life-os-core',
+        'version': '0.2.0',
+        'groq_configured': get_settings().has_groq_key,
+        'modules': ['core-intelligence', 'long-term-memory'],
+    }
 
 
-@app.get('/api/emails')
-async def api_get_emails():
-    try:
-        from app.tools.gmail_tool import search_emails, get_inbox
-        emails = search_emails('is:unread')
-        
-        # Check if search returned an error or is empty
-        if not emails or (isinstance(emails, list) and len(emails) > 0 and 'error' in emails[0]):
-            emails = get_inbox(limit=5)
-            
-        if emails and isinstance(emails, list) and len(emails) > 0 and 'error' in emails[0]:
-            raise ValueError(emails[0]['error'])
-            
-        return emails
-    except Exception as e:
-        logger.warning(f'Email fetch failed: {e}')
-        return []
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    public_routes = {'/health', '/models'}
+    if settings.auth_dev_mode:
+        public_routes |= {'/docs', '/openapi.json'}
+    app = FastAPI(
+        title='AI Life OS — Core Intelligence',
+        description='Streaming conversational AI with smart LLM routing and RAG',
+        version='0.2.0',
+        lifespan=lifespan,
+        docs_url='/docs' if settings.auth_dev_mode else None,
+        openapi_url='/openapi.json' if settings.auth_dev_mode else None,
+        redoc_url=None,
+    )
+    register_error_handlers(app)
+    limiter = SlidingWindowLimiter(
+        settings.rate_limit_window_seconds,
+        {
+            'default': settings.rate_limit_default,
+            'llm': settings.rate_limit_llm,
+            'upload': settings.rate_limit_upload,
+        },
+    )
+    # Added innermost first: request context > CORS > error guard > auth and rate limit > body limit.
+    app.add_middleware(
+        BodyLimitMiddleware,
+        max_json_bytes=settings.max_json_bytes,
+        max_upload_bytes=settings.max_upload_bytes,
+    )
+    app.add_middleware(ClerkMiddleware, settings=settings, limiter=limiter, public_routes=public_routes)
+    app.add_middleware(UnhandledErrorMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_origin_regex=settings.cors_origin_regex or None,
+        allow_credentials=True,
+        allow_methods=['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+        allow_headers=['Authorization', 'Content-Type'],
+        expose_headers=['X-Request-ID', 'Retry-After'],
+    )
+    # Outside CORS only to stamp preflight responses too; it never produces a response itself.
+    app.add_middleware(RequestContextMiddleware)
+    for router in (core_router, memory_router, productivity_router, actions_router, integrations_router):
+        app.include_router(router)
+    logging.getLogger('uvicorn.access').addFilter(_access_log_filter)
+    return app
+
+
+app = create_app()
